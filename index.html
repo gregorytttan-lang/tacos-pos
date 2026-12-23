@@ -171,6 +171,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible,te
 .kbtns{display:flex;gap:8px;flex-wrap:wrap}
 .kbtns .btn{padding:10px 14px}
 .kbtns .main{flex:1 0 100%;min-height:56px;font-size:18px}
+a.btn{display:flex;align-items:center;justify-content:center;text-decoration:none;text-align:center}
 .kbtns .void{margin-left:auto;color:var(--paprika)}
 .kmsg{padding:50px 20px;text-align:center;font-size:18px}
 #nav button.navb{background:transparent;padding:0 14px;min-height:52px;font-size:16px;border-bottom:4px solid transparent;position:relative}
@@ -297,7 +298,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible,te
       <label class="flabel" for="cust-phone">Mobile number</label>
       <input id="cust-phone" class="finput" type="tel" inputmode="tel" maxlength="16" autocomplete="tel-national" placeholder="8 digits" aria-describedby="phone-err phone-hint" oninput="fieldErr('cust-phone','')">
       <div id="phone-err" class="ferr" role="alert"></div>
-      <div id="phone-hint" class="fhint">Only the stall can see it. We delete it after you collect.</div>
+      <div id="phone-hint" class="fhint">Only the stall can see it. We use it for this order only, and may WhatsApp you about payment.</div>
     </div>
     <div class="fbox">
       <label class="flabel" for="order-remarks">Allergies or requests (optional)</label>
@@ -389,7 +390,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible,te
 
 <script>
 // ── CONSTANTS ──────────────────────────────────────────────────────────────────
-const APP_VERSION = "2026-12-23-v3"; // bump on every deploy: lets devices auto-refresh to the latest version
+const APP_VERSION = "2026-12-23-v4"; // bump on every deploy: lets devices auto-refresh to the latest version
 const PAYNOW_UEN = CONFIG.paynowUEN;
 const STALL_KEY_PREFIX = "taco";              // localStorage namespace
 const RECOVERY_HOURS = 4;                    // orders leave the phone this long after collection time
@@ -1613,6 +1614,18 @@ function renderKitchen(){
   el.innerHTML = alertRow + dayTabs + slotRow + tabs + (tab === "cook" ? prepSummaryHtml(list) : "") +
     `<div class="kgrid">${cards.map(kCard).join("")}</div>` + (cards.length ? "" : `<p class="kmsg">${none}</p>`);
 }
+// Opens WhatsApp on this device with the message already written. Staff still press send themselves.
+function waAskHtml(o, phone){
+  const msg = "Hi, this is " + CONFIG.shopName + ", " + CONFIG.shopLine + ". Thank you for your French tacos order.\n\n" +
+    "Queue number: " + fmtQ(o.queueNo) + "\nTotal: " + fmtS(o.total||0) + "\nPayNow reference: " + (o.payRef||"") + "\n" + (o.walkin ? "" : "Collection: " + whenTxt(o.collectAt) + "\n") +
+    "\nPlease reply with a screenshot of your bank's payment confirmation, so we can check it and prepare your order. Thank you!";
+  const again = ls("wa_asked_taco", []).includes(o.id);
+  return `<a class="btn line main" target="_blank" rel="noopener noreferrer" href="https://wa.me/65${phone}?text=${encodeURIComponent(msg).replace(/'/g, "%27")}" onclick="waAsked('${o.id}')">${again ? "WhatsApp again for screenshot" : "WhatsApp for screenshot"}</a>`;
+}
+function waAsked(id){
+  lss("wa_asked_taco", ls("wa_asked_taco", []).filter(x => x !== id).concat(id).slice(-500));
+  setTimeout(renderKitchen, 300);
+}
 function kCard(o){
   const k = kState(o), st = KSTEP[k], phone = phoneOf(o), mt = menuTotal(o), one = `orders.find(x=>x.id==='${o.id}')`;
   return `<article class="kcard" style="--k:${st.bg};--kt:${st.fg}">
@@ -1625,6 +1638,7 @@ function kCard(o){
       <div class="kmeta">${phone ? `<a href="tel:+65${phone}">${phone}</a><br>` : ""}${fmtS(o.total||0)}, ordered ${whenTxt(o.createdAt)}${o.bulkPrinted ? ", sheet printed" : ""}</div>
       <div class="kbtns">
         ${k === "check" ? `<button class="btn main" onclick="${o.status === "unpaid" ? "markPaid" : "markPaymentVerified"}('${o.id}')">Payment received</button>` : ""}
+        ${k === "check" && phone ? waAskHtml(o, phone) : ""}
         ${k === "cook" ? `<button class="btn go main" onclick="markReady('${o.id}',${Number(o.queueNo)})">Ready to collect</button>` : ""}
         ${k === "ready" ? `<button class="btn main" style="background:#2B1710" onclick="updOrder('${o.id}','collected')">Collected</button>` : ""}
         ${k === "done" ? "" : staffChatButtonHtml(o)}
@@ -2074,7 +2088,7 @@ function updateStatusUI(status, o){
     status === "cancelled" ? ["off", "Order cancelled", "If this looks wrong, message the stall below.", 0] :
     status === "collected" ? ["ok", "Collected. Enjoy!", "", 3] :
     status === "ready" ? ["ok", "Ready to collect", "Show this queue number when you collect.", 3] :
-    checking ? ["", "Order received, checking payment", "We'll check your payment before we cook. Please keep your bank screenshot.", 1] :
+    checking ? ["", "Order received, checking payment", "We'll check your payment before we cook. Please keep your bank screenshot, as we may ask for it on WhatsApp.", 1] :
     ["ok", "Payment received", at ? "See you " + at + "." : "We're preparing your order.", 2];
   document.getElementById("q-top").className = "q-top " + cls;
   document.getElementById("q-head").textContent = head;
