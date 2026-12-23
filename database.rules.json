@@ -1,0 +1,85 @@
+{
+  "rules": {
+    // Staff (logged in) can read and change everything.
+    // This email must match staffEmail in config.js.
+    ".read":  "auth != null && auth.token.email === 'staff@tacos-pos.local'",
+    ".write": "auth != null && auth.token.email === 'staff@tacos-pos.local'",
+
+    // What customers (not logged in) may see
+    "settings":     { ".read": true },
+    "prices":       { ".read": true },
+    "availability": { ".read": true },
+    "stall_status": { ".read": true },
+    "stats":        { ".read": true },
+
+    // Order numbers, one counter per collection day. Can only go up by 1.
+    "queue": {
+      "$day": {
+        ".read": true,
+        ".write": "$day.matches(/^20[0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/) && newData.isNumber() && ((!data.exists() && newData.val() === 1) || (data.exists() && newData.val() === data.val() + 1))"
+      }
+    },
+
+    // Orders: a customer can place a NEW order and follow that one order.
+    // They cannot list, change or delete orders, or mark their own payment as checked.
+    // Collection must be 4:00 PM or 5:30 PM Singapore time. Orders close at 2:00 PM on the
+    // day (with 15 minutes' grace for someone who was already paying).
+    // 28800000 = 4:00 PM, 34200000 = 5:30 PM, as milliseconds into the UTC day.
+    "orders": {
+      ".indexOn": ["createdAt", "collectAt"],
+      "$id": {
+        ".read": true,
+        ".write": "!data.exists() && newData.exists() && $id.matches(/^ORD-[A-Z0-9]{12}$/) && newData.child('id').val() === $id && newData.child('status').val() === 'paid' && newData.child('paymentMethod').val() === 'paynow' && newData.child('paymentFlag').val() === 'UNVERIFIED' && !newData.child('verifiedAt').exists() && !newData.child('walkin').exists() && newData.child('total').isNumber() && newData.child('total').val() > 0 && newData.child('createdAt').isNumber() && newData.child('createdAt').val() <= now + 300000 && newData.child('payRef').isString() && newData.child('queueNo').isNumber() && newData.child('items').hasChildren() && newData.child('collectAt').isNumber() && newData.child('collectAt').val() < now + 777600000 && ((newData.child('collectAt').val() % 86400000 === 28800000 && newData.child('collectAt').val() > now + 6300000) || (newData.child('collectAt').val() % 86400000 === 34200000 && newData.child('collectAt').val() > now + 11700000))",
+        // Phone numbers must never be stored in an order: see "contacts".
+        "contactPhone": { ".validate": false },
+        "phone":        { ".validate": false },
+        "payRef":       { ".validate": "newData.isString() && newData.val().matches(/^TACO-[A-Z0-9]{6}$/)" },
+        "remarks":      { ".validate": "newData.isString() && newData.val().length <= 200" },
+        "queueNo":      { ".validate": "newData.isNumber()" },
+        "items": {
+          "$i": {
+            "name": { ".validate": "newData.isString() && newData.val().length <= 120 && !newData.val().contains('<') && !newData.val().contains('>')" },
+            "qty":  { ".validate": "newData.isNumber() && newData.val() > 0 && newData.val() <= 100" }
+          }
+        },
+        "preorderPlates": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 100" }
+      }
+    },
+
+    // Phone numbers. ONLY staff can read them. There is no read rule here on purpose.
+    // A customer can only hand one in together with their own new order, once, and
+    // can never read, change or delete it.
+    "contacts": {
+      "$id": {
+        ".write": "!data.exists() && !root.child('orders').child($id).exists() && newData.parent().parent().child('orders').child($id).exists()",
+        ".validate": "newData.hasChildren(['phone', 'collectAt'])",
+        "phone":     { ".validate": "newData.isString() && newData.val().matches(/^[3689][0-9]{7}$/)" },
+        "collectAt": { ".validate": "newData.val() === newData.parent().parent().parent().child('orders').child($id).child('collectAt').val()" },
+        "$other":    { ".validate": false }
+      }
+    },
+
+    // Tacos booked per slot. The 100 must match tacosPerSlot in config.js.
+    "preorder_slots": {
+      "$day": {
+        ".read": true,
+        "$slot": {
+          ".write": "$day.length === 10 && $slot.matches(/^[0-9]{13}$/)",
+          ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 100"
+        }
+      }
+    },
+
+    // Chat: one conversation per order. Customers can only add messages.
+    "messages": {
+      "$orderId": {
+        ".read": true,
+        "$msgId": {
+          ".write": "!data.exists() && root.child('orders').child($orderId).exists() && newData.child('from').val() === 'customer'",
+          ".validate": "newData.hasChildren(['from', 'text', 'at']) && (newData.child('from').val() === 'customer' || newData.child('from').val() === 'staff') && newData.child('text').isString() && newData.child('text').val().length > 0 && newData.child('text').val().length <= 200 && newData.child('at').isNumber()"
+        }
+      }
+    }
+    // Everything else (payouts, archives) is staff only.
+  }
+}
