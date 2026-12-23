@@ -226,7 +226,6 @@ input{font-family:'Figtree',sans-serif;outline:none}
         <div class="serif" id="cart-total-display" style="font-size:24px;font-weight:700;color:#1F3A8A"></div>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">
-        <button onclick="payCashNow()" id="pay-cash-btn" class="pay-btn alt hidden" style="padding:14px;font-size:14px">💵 Cash at Counter</button>
         <button onclick="proceedToPayment()" id="pay-now-btn" class="pay-btn" style="padding:14px 20px;font-size:15px">Pay with PayNow</button>
       </div>
     </div>
@@ -284,7 +283,6 @@ input{font-family:'Figtree',sans-serif;outline:none}
       style="background:#94A3B8;color:#fff;border-radius:14px;padding:16px;font-size:16px;font-weight:600;width:100%;margin-bottom:10px;cursor:not-allowed;transition:background 0.3s">
       🔒 Wait — completing PayNow...
     </button>
-    <button id="btn-paid-cash" class="hidden" onclick="confirmPayment('cash')" style="background:#fff;color:#0C1838;border:2px solid #1F3A8A;border-radius:14px;padding:12px;font-size:15px;font-weight:600;width:100%;margin-bottom:14px">💵 Pay by Cash at Counter</button>
     <div style="background:#fff;border:1px solid #E5E0D8;border-radius:16px;padding:14px 16px;margin-bottom:14px">
       <div style="font-size:11px;color:#78716C;font-weight:600;text-transform:uppercase;letter-spacing:0.1em;margin-bottom:10px">Order Summary</div>
       <div id="pay-items"></div>
@@ -653,7 +651,6 @@ function closePwd(){
 
 // ── VIEWS ───────────────────────────────────────────────────────────────────
 function showView(v){
-  document.getElementById("pay-cash-btn").classList.toggle("hidden", !isStaff());   // cash is for staff walk-in sales
   ["menu","kitchen","admin"].forEach(x=>{
     document.getElementById("view-"+x).classList.toggle("hidden", x!==v);
     const btn = document.getElementById("nav-"+x);
@@ -1388,18 +1385,6 @@ function buildPendingOrder(){
   if(walkin) pendingOrder.walkin = true;
   return true;
 }
-// "Cash at Counter" straight from the cart: skips the PayNow screen.
-async function payCashNow(){
-  if(_reserving) return;
-  if(!buildPendingOrder()) return;
-  _reserving = true;
-  const ok = await reserveOrAbort();
-  _reserving = false;
-  if(!ok) return;
-  if(!isStaff()) return;
-  closeCart();
-  confirmPayment('cash');
-}
 async function proceedToPayment(){
   if(_reserving) return;
   if(!buildPendingOrder()) return;
@@ -1459,7 +1444,6 @@ function openPayScreen(){
   qrWrap.innerHTML = qrSvg(buildPayNowQR(pendingOrder.total, pendingOrder.payRef));
   const _svg = qrWrap.querySelector("svg"); _svg.style.width = _svg.style.height = "100%";
   document.getElementById("pay-ref").textContent = pendingOrder.payRef;
-  document.getElementById("btn-paid-cash").classList.toggle("hidden", !isStaff());
   openModal("pay-modal", "block");
   // Start the payment gate countdown
   _payOpenedAt = Date.now();
