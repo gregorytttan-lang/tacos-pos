@@ -307,7 +307,7 @@ a.btn{display:flex;align-items:center;justify-content:center;text-decoration:non
       <div id="phone-hint" class="fhint">Only the stall can see it. We use it for this order only, and may WhatsApp you about payment.</div>
     </div>
     <div class="fbox">
-      <label class="flabel" for="order-remarks">Allergies or requests (optional)</label>
+      <label class="flabel" for="order-remarks">Requests (optional)</label>
       <textarea id="order-remarks" class="finput" maxlength="200" rows="2" style="resize:none"></textarea>
     </div>
     <div class="sheet-foot">
@@ -400,7 +400,7 @@ a.btn{display:flex;align-items:center;justify-content:center;text-decoration:non
 
 <script>
 // ── CONSTANTS ──────────────────────────────────────────────────────────────────
-const APP_VERSION = "2026-12-24-v2"; // bump on every deploy: lets devices auto-refresh to the latest version
+const APP_VERSION = "2026-12-24-v3"; // bump on every deploy: lets devices auto-refresh to the latest version
 const PAYNOW_UEN = CONFIG.paynowUEN;
 const STALL_KEY_PREFIX = "taco";              // localStorage namespace
 const RECOVERY_HOURS = 4;                    // orders leave the phone this long after collection time
