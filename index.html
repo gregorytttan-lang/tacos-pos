@@ -125,6 +125,10 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible,te
 .steps{list-style:none;counter-reset:s;margin:22px 0}
 .steps li{counter-increment:s;display:flex;gap:14px;font-size:17px;padding:10px 0;align-items:flex-start}
 .steps li::before{content:counter(s);font:800 30px/1 Bricolage,sans-serif;color:var(--paprika);min-width:22px}
+.paybar{position:sticky;bottom:0;background:var(--wrap);border-top:3px solid var(--char);margin:24px -20px 0;padding:12px 20px calc(14px + env(safe-area-inset-bottom))}
+.paybar p{font-size:16px;line-height:1.35;margin:0 0 10px}
+.pay:has(.paybar){padding-bottom:0}
+.imp{color:var(--paprika)}
 .gate{height:8px;background:var(--line);border-radius:4px;overflow:hidden;margin:0 0 10px}
 #pay-gate-bar{height:100%;width:0;background:var(--char);transition:width .9s linear}
 .sum{border-top:3px solid var(--char);margin-top:24px;padding-top:12px}
@@ -339,12 +343,16 @@ a.btn{display:flex;align-items:center;justify-content:center;text-decoration:non
     <ol class="steps">
       <li>Save the QR, or take a screenshot of it.</li>
       <li>Open your bank app, tap Scan, and choose the QR from your photos. The amount is already filled in.</li>
-      <li>Pay, keep a screenshot of your bank's confirmation, then come back here.</li>
+      <li><span>Pay the amount shown.<br><strong class="imp">Important:</strong> <strong>keep a screenshot</strong> of your bank's confirmation.</span></li>
+      <li><span><strong>Come back here and tap I have paid.</strong> If you don't, we won't get your order.</span></li>
     </ol>
-    <div id="pay-gate-wrap"><div class="gate"><div id="pay-gate-bar"></div></div></div>
-    <button id="btn-paid-paynow" class="btn wide" onclick="showPayConfirm()" disabled>I have paid</button>
     <div class="sum"><div id="pay-items" style="display:block;padding:0"></div><div class="t"><span>Total</span><span id="pay-total"></span></div>
       <div id="pay-remarks-wrap" class="hidden" style="display:block">Your request: <strong id="pay-remarks-text"></strong></div></div>
+    <div class="paybar">
+      <p>After paying, tap <strong>I have paid</strong>. We only get your order after that.</p>
+    <div id="pay-gate-wrap"><div class="gate"><div id="pay-gate-bar"></div></div></div>
+    <button id="btn-paid-paynow" class="btn wide" onclick="showPayConfirm()" disabled>I have paid</button>
+    </div>
   </div>
 </div>
 
@@ -392,7 +400,7 @@ a.btn{display:flex;align-items:center;justify-content:center;text-decoration:non
 
 <script>
 // ── CONSTANTS ──────────────────────────────────────────────────────────────────
-const APP_VERSION = "2026-12-24-v1"; // bump on every deploy: lets devices auto-refresh to the latest version
+const APP_VERSION = "2026-12-24-v2"; // bump on every deploy: lets devices auto-refresh to the latest version
 const PAYNOW_UEN = CONFIG.paynowUEN;
 const STALL_KEY_PREFIX = "taco";              // localStorage namespace
 const RECOVERY_HOURS = 4;                    // orders leave the phone this long after collection time
@@ -1293,6 +1301,7 @@ function restorePending(){
   if(Date.now() - p.at > PENDING_KEEP_MS){ releaseSlot(p.order); lss("pending_taco", null); return; }
   pendingOrder = p.order; pendingPhone = p.phone || ""; cart = p.order.items.map(i=>({...i}));
   openPayScreen();
+  if(Date.now() - p.at >= 15000) setTimeout(askIfPaid, 300);   // the phone reloaded the page while they were paying
 }
 function openPayScreen(){
   if(!(ls("pending_taco", null) || {}).order) lss("pending_taco", {order: pendingOrder, phone: pendingPhone, at: Date.now()});
@@ -1362,9 +1371,10 @@ function saveQr(){
   svg.removeAttribute("style"); svg.setAttribute("width", 800); svg.setAttribute("height", 800); svg.setAttribute("xmlns", "http://www.w3.org/2000/svg");
   const img = new Image();
   img.onload = () => {
-    const c = document.createElement("canvas"); c.width = 1000; c.height = 1200;
-    const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0,0,1000,1200); x.imageSmoothingEnabled = false; x.drawImage(img, 100, 100, 800, 800);
-    x.fillStyle = "#2B1710"; x.textAlign = "center"; x.font = "700 80px Figtree, sans-serif"; x.fillText("PayNow " + amt, 500, 1020); x.font = "400 44px Figtree, sans-serif"; x.fillText("Reference " + ref, 500, 1100);
+    const c = document.createElement("canvas"); c.width = 1000; c.height = 1360;
+    const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0,0,1000,1360); x.imageSmoothingEnabled = false; x.drawImage(img, 100, 100, 800, 800);
+    x.fillStyle = "#2B1710"; x.textAlign = "center"; x.font = "700 80px Figtree, sans-serif"; x.fillText("PayNow " + amt, 500, 1020); x.font = "400 44px Figtree, sans-serif"; x.fillText("Reference " + ref, 500, 1090);
+    x.fillStyle = "#B3261E"; x.fillRect(0,1150,1000,210); x.fillStyle = "#fff"; x.font = "700 50px Figtree, sans-serif"; x.fillText("After paying, go back to the order page", 500, 1238); x.fillText('and tap "I have paid"', 500, 1306);
     c.toBlob(async blob => {
       const file = new File([blob], "paynow-" + ref + ".png", {type:"image/png"});
       if(/iPhone|iPad|Android/i.test(navigator.userAgent) && navigator.canShare && navigator.canShare({files:[file]})){
@@ -1378,6 +1388,20 @@ function saveQr(){
   img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(svg));
 }
 
+// Back from the bank app: ask straight away, so nobody pays and forgets to send the order.
+let _awayAt = 0;
+document.addEventListener("visibilitychange", () => {
+  if(document.hidden){ _awayAt = Date.now(); return; }
+  const away = _awayAt ? Date.now() - _awayAt : 0; _awayAt = 0;
+  if(away >= 10000) askIfPaid();
+});
+function askIfPaid(){
+  if(!pendingOrder || _reserving || document.getElementById("pay-modal").classList.contains("hidden")) return;
+  if(document.getElementById("pay-confirm-modal").style.display === "flex") return;
+  if(document.getElementById("btn-paid-paynow").textContent.startsWith("Sending")) return;
+  clearInterval(_payGateTimer); payBtnReady(); document.getElementById("pay-gate-wrap").classList.add("hidden");
+  showPayConfirm();
+}
 function showPayConfirm(){
   const btn = document.getElementById("btn-paid-paynow");
   if(!pendingOrder || !btn || btn.disabled) return;
@@ -3180,6 +3204,7 @@ setTimeout(()=>{ snapshotToday(); finalizePreviousDayIfNeeded(); updateSyncBadge
 <div id="pay-confirm-modal" class="shade" style="display:none;position:fixed;inset:0;z-index:99999">
   <div class="sheet">
     <h2>Did <span id="confirm-amount"></span> go through?</h2>
+    <p style="font-size:17px;margin:4px 0 8px">If yes, tick both and tap <strong>Send my order</strong>. We only get your order after that.</p>
     <label class="tick"><input type="checkbox" id="pg-check-scanned"><span>I scanned the QR in my bank app</span></label>
     <label class="tick"><input type="checkbox" id="pg-check-confirmed"><span>My bank app says the payment was successful</span></label>
     <button id="pg-confirm-btn" class="btn wide" style="margin-top:18px" onclick="submitConfirmedPayment()" disabled>Send my order</button>
