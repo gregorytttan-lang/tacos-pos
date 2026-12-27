@@ -429,7 +429,7 @@ a.btn{display:flex;align-items:center;justify-content:center;text-decoration:non
 
 <script>
 // ── CONSTANTS ──────────────────────────────────────────────────────────────────
-const APP_VERSION = "2026-12-27-v4"; // bump on every deploy: lets devices auto-refresh to the latest version
+const APP_VERSION = "2026-12-27-v5"; // bump on every deploy: lets devices auto-refresh to the latest version
 const PAYNOW_UEN = CONFIG.paynowUEN;
 const STALL_KEY_PREFIX = "taco";              // localStorage namespace
 const RECOVERY_HOURS = 4;                    // orders leave the phone this long after collection time
@@ -479,6 +479,8 @@ function randCode(n){
   const chars = "ABCDEFGHJKMNPQRSTUVWXYZ23456789", a = crypto.getRandomValues(new Uint32Array(n));
   return Array.from(a, x => chars[x % chars.length]).join("");
 }
+// Order number, then letters nobody can guess. Always 6 characters: the database rules check that.
+const refFor = n => (String(n) + Array.from(crypto.getRandomValues(new Uint8Array(6)), b => "ABCDEFGHJKLMNPQRSTUVWXYZ"[b % 24]).join("")).slice(0, 6).replace(/^/, "TACO-");
 const newPayRef = () => "TACO-" + randCode(6);   // shown on the bank notification
 function qrSvg(text, cell){
   const qr = qrcode(0, "M"); qr.addData(text); qr.make();
@@ -1059,11 +1061,18 @@ async function runSyncHolds(){
 }
 let _reserving = false, pendingPhone = "";
 async function reserveOrAbort(){
-  const ok = await reserveSlot(pendingOrder);
-  if(ok) return true;
+  let ok = await reserveSlot(pendingOrder);
+  if(ok){
+    try{
+      const o = pendingOrder;
+      o.queueNo = await nextQ();
+      o.payRef = refFor(o.queueNo);
+      return true;
+    }catch(e){ releaseSlot(pendingOrder); ok = null; }
+  }
   const t = pendingOrder && pendingOrder.collectAt;
   pendingOrder = null;
-  if(ok === null){ fieldErr("collect-at", "We could not book your tacos. Please check your internet and try again."); document.getElementById("collect-at").scrollIntoView({block:"center"}); return false; }
+  if(ok === null){ fieldErr("collect-at", "We could not start your order. Please check your internet and try again."); document.getElementById("collect-at").scrollIntoView({block:"center"}); return false; }
   renderCollectSlots();
   fieldErr("collect-at", "Sorry, " + (t ? whenTxt(t) : "that time") + " is full or closed. Please choose another time.");
   document.getElementById("collect-at").scrollIntoView({block:"center"});
