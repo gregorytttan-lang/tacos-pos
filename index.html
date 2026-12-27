@@ -190,6 +190,16 @@ a.btn{display:flex;align-items:center;justify-content:center;text-decoration:non
 .kmsg{padding:50px 20px;text-align:center;font-size:18px}
 #nav button.navb{background:transparent;padding:0 14px;min-height:52px;font-size:16px;border-bottom:4px solid transparent;position:relative}
 @media(max-width:560px){#nav .shop{display:none}.khead .n{font-size:44px}.ktabs button{min-width:0;font-size:16px;white-space:normal;padding:6px 4px;line-height:1.15}#view-kitchen .chip{padding:0 11px}}
+
+/* Short phone screens: the whole QR must show above the "I have paid" bar, so a screenshot is never cut off */
+.pay h2+p{margin:0 0 8px}
+@media(max-height:700px){
+.pay{padding-top:4px}.pay>.btn.quiet{min-height:40px;padding:6px}.pay h2{font-size:30px;margin:0}
+.qrbox{padding:8px!important;margin-top:4px!important}#dynamic-qr{max-width:min(270px,calc(100vh - 290px));max-width:min(270px,calc(100dvh - 290px));margin:0 auto}
+.paybar{padding-top:8px}.paybar p{font-size:15px;line-height:1.25;margin-bottom:6px}
+#pay-confirm-modal .sheet h2{font-size:28px}}
+@media(max-height:560px){.paybar p{display:none}#dynamic-qr{max-width:min(270px,calc(100vh - 242px));max-width:min(270px,calc(100dvh - 242px))}.gate{margin-bottom:6px}
+#pay-confirm-modal .sheet{padding:12px 16px 8px}#pay-confirm-modal .sheet p{font-size:15px!important;margin:2px 0 4px!important}#pay-confirm-modal .tick{padding-top:8px!important;padding-bottom:8px!important;margin-top:6px!important;min-height:0;font-size:15px}#pg-confirm-btn{margin-top:8px!important}#pay-confirm-modal .sheet h2{font-size:24px}}
 </style>
 </head>
 <body>
@@ -419,13 +429,12 @@ a.btn{display:flex;align-items:center;justify-content:center;text-decoration:non
 
 <script>
 // ── CONSTANTS ──────────────────────────────────────────────────────────────────
-const APP_VERSION = "2026-12-27-v1"; // bump on every deploy: lets devices auto-refresh to the latest version
+const APP_VERSION = "2026-12-27-v3"; // bump on every deploy: lets devices auto-refresh to the latest version
 const PAYNOW_UEN = CONFIG.paynowUEN;
 const STALL_KEY_PREFIX = "taco";              // localStorage namespace
 const RECOVERY_HOURS = 4;                    // orders leave the phone this long after collection time
 const BEEP_COUNT = 12;                       // beeps when food is ready
 const TAKEAWAY_FEE = 0;                      // box is included in the price
-const QUEUE_DIGITS = 3;                      // queue number padding (e.g. #045)
 const QUEUE_TIMEOUT_MS = 15000;              // give Firebase time on slow 4G
 const PAYMENT_SAFETY_TIMEOUT_MS = 20000;     // overall payment unlock fallback
 const PAY_GATE_LOCK_SECS       = 20;          // seconds PayNow button stays locked
@@ -476,7 +485,7 @@ function qrSvg(text, cell){
   return qr.createSvgTag({cellSize: cell || 4, margin: 2, scalable: true});
 }
 const STALL = CONFIG.shopName + ", " + CONFIG.shopLine;
-const fmtQ  = n => "#" + String(n).padStart(QUEUE_DIGITS,"0");
+const fmtQ  = n => "#" + n;
 const fmtS  = n => "$" + Number(n).toFixed(2);
 
 // ── ADDONS HELPERS ─────────────────────────────────────────────────────────────
@@ -528,10 +537,17 @@ const whenTxt = ts => dte(ts) + ", " + tme(ts);
 function ls(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d;}catch{return d;}}
 function lss(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch{}}
 
-function nextQ(collectAt){
+// One running number for every order, whatever its day. It never restarts, so no two customers share one.
+async function nextQ(){
+  // In a rush, several phones ask at the same moment: try again quietly before troubling the customer
+  for(let i = 0; ; i++){
+    try{ return await askQ(); }
+    catch(e){ if(i >= 5 || /slow/i.test(e.message)) throw e; await new Promise(r => setTimeout(r, 150 + Math.random() * 500)); }
+  }
+}
+function askQ(){
   return new Promise((resolve, reject)=>{
-    const t = dayKey(collectAt);
-    const qRef = db.ref("queue/" + t);
+    const qRef = db.ref("queue/all");
     let resolved = false;
     // 15s timeout — long enough for slow 4G at the foodcourt
     const timeout = setTimeout(()=>{
@@ -543,7 +559,7 @@ function nextQ(collectAt){
       }
     }, QUEUE_TIMEOUT_MS);
     qRef.transaction(current=>{
-      return (current||0) + 1;
+      return (current||99) + 1;   // the first number is 100
     }, (err, committed, snap)=>{
       if(!resolved){
         resolved = true;
@@ -900,7 +916,7 @@ function openCart(){
 
 // ── COLLECTION TIME ──────────────────────────────────────────────────────────
 function dayKey(ts){ return new Date(Number(ts) + 8*3600000).toISOString().slice(0,10); }   // Singapore date
-function slotRef(ts){ return db.ref("preorder_slots/" + dayKey(ts) + "/" + ts); }
+
 function platesIn(items){ return (items||[]).filter(i => i && isMain(i.id)).reduce((s,i) => s + (i.qty||0), 0); }
 
 // "2027-02-06" + "16:00" as a time in Singapore, whatever the phone's own time zone is.
@@ -953,32 +969,93 @@ function renderCollectSlots(fetch){
     : (!DEMO && dayKey(Date.now()) < opens) ? "Pre-orders open on " + dte(sgTime(opens, "12:00")) + "." : "No collection times are open right now. Please check back later.";
   top.classList.toggle("hidden", !any); shut.classList.toggle("hidden", any); shut.textContent = document.getElementById("collect-hint").textContent;
   if(fetch !== false){
-    Promise.all(openDays().map(day => db.ref("preorder_slots/" + day).once("value").then(x => { _slotCounts[day] = x.val() || {}; })))
+    Promise.all(openDays().map(day => db.ref("holds/" + day).once("value").then(x => { _slotCounts[day] = countDay(x.val()); })))
       .then(() => renderCollectSlots(false)).catch(() => {});
   }
 }
 
-// Books this order's tacos into its slot. Resolves false if the slot is full or closed.
-// If the booking cannot be checked, the customer is asked to try again before paying.
-function reserveSlot(order){
-  const plates = platesIn(order && order.items);
-  if(!order || order.walkin) return Promise.resolve(true);
-  if(!slotOpen(order.collectAt)) return Promise.resolve(false);
-  if(plates === 0) return Promise.resolve(true);
-  return slotRef(order.collectAt).transaction(cur => {
-    cur = cur || 0;
-    if(cur + plates > PREORDER_PLATES_PER_SLOT) return;   // abort: no room
-    return cur + plates;
-  }).then(res => {
-    if(res && res.committed){ order.preorderPlates = plates; return true; }
-    return false;
-  }).catch(() => false);
+// ── TACO PLACES ──
+// Every booking is one record: holds/<day>/<time>/<random id> = {n: tacos, t: server time}.
+// It counts for 15 minutes. Once the order is sent it is marked ok and counts for good.
+// If the customer leaves without sending the order, it simply stops counting.
+const HOLD_MS = 15 * 60000;
+let _clockOff = 0;   // difference between this phone's clock and the server's
+const srvNow = () => DEMO ? Date.now() : firebase.database.ServerValue.TIMESTAMP;
+const holdPath = (ts, id) => "holds/" + dayKey(ts) + "/" + ts + "/" + id;
+const isHoldId = v => /^H-[A-Z0-9]{12}$/.test(v || "");
+function newHoldId(){ const c = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; return "H-" + Array.from(crypto.getRandomValues(new Uint8Array(12)), b => c[b % 32]).join(""); }
+// Who has a place: sent orders first, then people paying now, first come first served
+function countSlot(holds){
+  const now = Date.now() + _clockOff, got = {}; let sum = 0, paying = 0;
+  Object.entries(holds || {}).filter(([,h]) => h && !h.out && h.n > 0 && (h.ok || now - h.t < HOLD_MS))
+    .sort((a,b) => (b[1].ok ? 1 : 0) - (a[1].ok ? 1 : 0) || a[1].t - b[1].t || (a[0] < b[0] ? -1 : 1))
+    .forEach(([id,h]) => { if(h.ok || sum + h.n <= PREORDER_PLATES_PER_SLOT){ sum += h.n; got[id] = true; if(!h.ok) paying += h.n; } });
+  return {sum, paying, got};
 }
+function countDay(day){ const out = {}; Object.entries(day || {}).forEach(([t,h]) => { out[t] = countSlot(h).sum; }); return out; }
+const inTime = p => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error("slow")), QUEUE_TIMEOUT_MS))]);
+// true = booked, false = full or closed, null = could not check (no internet)
+async function reserveSlot(order){
+  const plates = platesIn(order && order.items);
+  if(!order || order.walkin) return true;
+  if(!slotOpen(order.collectAt)) return false;
+  if(plates === 0) return true;
+  if(plates > PREORDER_PLATES_PER_SLOT) return false;
+  const id = newHoldId(), path = holdPath(order.collectAt, id);
+  try{
+    await inTime(db.ref().update({[path]: {n: plates, t: srvNow()}, ["hold_orders/" + id]: order.id}));
+    order.holdId = id; order.preorderPlates = plates;
+    const all = await inTime(db.ref("holds/" + dayKey(order.collectAt) + "/" + order.collectAt).once("value"));
+    if(countSlot(all.val()).got[id]) return true;
+    releaseSlot(order);
+    return false;
+  }catch(e){ console.warn("[holds]", e.message); releaseSlot(order); return null; }
+}
+// Customer backed out: give the place back now instead of waiting for it to lapse
 function releaseSlot(order){
-  if(!order || !order.collectAt || !order.preorderPlates) return;
-  const n = order.preorderPlates;
-  order.preorderPlates = 0;
-  slotRef(order.collectAt).transaction(cur => Math.max(0, (cur || 0) - n)).catch(() => {});
+  if(!order || !order.collectAt || !order.holdId) return;
+  const path = holdPath(order.collectAt, order.holdId);
+  delete order.holdId; order.preorderPlates = 0;
+  db.ref(path).update({out: order.id}).catch(() => {});
+}
+// Still not paid and the place has lapsed: book again before they pay
+async function notPaidYet(){
+  dismissPayConfirm();
+  const o = pendingOrder;
+  if(!o || !o.holdId || _reserving || Date.now() - o.createdAt < HOLD_MS) return;
+  _reserving = true;
+  const old = {id: o.id, collectAt: o.collectAt, holdId: o.holdId}, ok = await reserveSlot(o);
+  _reserving = false;
+  if(pendingOrder !== o) return;
+  if(ok === null){ o.holdId = old.holdId; o.preorderPlates = platesIn(o.items); return; }
+  releaseSlot(old);
+  if(ok){ o.createdAt = Date.now(); lss("pending_taco", {order: o, phone: pendingPhone, at: Date.now()}); return; }
+  const t = whenTxt(o.collectAt);
+  closePayment(); openCart();
+  fieldErr("collect-at", "Sorry, " + t + " is now full or closed. Please do not pay the earlier QR. Choose another time.");
+}
+// Staff: void an order's place
+function dropHold(o){ if(o.collectAt && isHoldId(o.holdId)) db.ref().update({[holdPath(o.collectAt, o.holdId)]: null, ["hold_orders/" + o.holdId]: null}).catch(() => {}); }
+// Staff device: make sure every real order is counted, and clear away past days
+const _held = new Set(); let _syncTimer = null, _tidied = false;
+function syncHolds(){ clearTimeout(_syncTimer); _syncTimer = setTimeout(runSyncHolds, 3000); }
+async function runSyncHolds(){
+  if(!isStaff()) return;
+  const today = dayKey(Date.now()), up = {};
+  try{
+    const todo = orders.filter(o => o && o.collectAt && !o.walkin && o.status !== "cancelled" && !_held.has(o.id) && platesIn(o.items) > 0 && dayKey(o.collectAt) >= today);
+    if(!todo.length && _tidied) return;
+    const all = (await db.ref("holds").once("value")).val() || {};
+    todo.forEach(o => {
+      const day = dayKey(o.collectAt), id = isHoldId(o.holdId) ? o.holdId : newHoldId(), h = ((all[day] || {})[o.collectAt] || {})[id];
+      if(h && h.ok) return;
+      if(id !== o.holdId) up["orders/" + o.id + "/holdId"] = id;
+      up["hold_orders/" + id] = o.id; up[holdPath(o.collectAt, id)] = {n: Math.min(platesIn(o.items), 100), t: srvNow(), ok: true};
+    });
+    Object.keys(all).filter(d => d < today).forEach(d => { up["holds/" + d] = null; Object.values(all[d]).forEach(x => Object.keys(x || {}).forEach(id => { up["hold_orders/" + id] = null; })); });
+    if(Object.keys(up).length) await db.ref().update(up);
+    todo.forEach(o => _held.add(o.id)); _tidied = true;
+  }catch(e){ console.warn("[holds] sync", e.message); }
 }
 let _reserving = false, pendingPhone = "";
 async function reserveOrAbort(){
@@ -986,6 +1063,7 @@ async function reserveOrAbort(){
   if(ok) return true;
   const t = pendingOrder && pendingOrder.collectAt;
   pendingOrder = null;
+  if(ok === null){ fieldErr("collect-at", "We could not book your tacos. Please check your internet and try again."); document.getElementById("collect-at").scrollIntoView({block:"center"}); return false; }
   renderCollectSlots();
   fieldErr("collect-at", "Sorry, " + (t ? whenTxt(t) : "that time") + " is full or closed. Please choose another time.");
   document.getElementById("collect-at").scrollIntoView({block:"center"});
@@ -1513,7 +1591,7 @@ async function confirmPayment(paymentMethod='paynow', _suspicious=false, _elapse
   let queueNo = null;
   if(needsKitchen){
     try {
-      queueNo = pendingOrder.queueNo || (pendingOrder.queueNo = await nextQ(pendingOrder.collectAt));
+      queueNo = pendingOrder.queueNo || (pendingOrder.queueNo = await nextQ());
     } catch(e) {
       clearTimeout(safetyTimer);
       // Reset payment buttons so customer can retry
@@ -1530,7 +1608,7 @@ async function confirmPayment(paymentMethod='paynow', _suspicious=false, _elapse
   const resetPayButtons = () => {
     payBtnReady();
   };
-  try{ await saveOrderToFB(o, pendingPhone); }
+  try{ await sendOrder(o, pendingPhone); queueNo = o.queueNo; }
   catch(e){
     resetPayButtons();
     alert("Your order has NOT reached us yet.\n\nIf you have already paid, do not pay again. Check your connection and tap \"I have paid\" once more. If it still fails, keep your bank screenshot (ref " + o.payRef + ") and contact us.");
@@ -1600,10 +1678,8 @@ function cancelOrder(id){
   if(!confirm("Void this order? Cannot be undone.")) return;
   const o=orders.find(x=>x.id===id); if(!o) return;
   o.status="cancelled";
-  if(o.collectAt && o.preorderPlates){
-    releaseSlot({collectAt:o.collectAt, preorderPlates:o.preorderPlates});   // free the plates for others
-    o.preorderPlates = 0;
-  }
+  dropHold(o);   // free the places for others
+  o.preorderPlates = 0;
   db.ref("orders").child(id).update({status:"cancelled",cancelledAt:Date.now(),preorderPlates:0});
   renderKitchen(); updateKitchenBadge();
   toast("Order voided","#6B5348");
@@ -1809,24 +1885,17 @@ function renderDaysAdmin(){
   if(!el) return;
   const days = [];
   for(let i = 0; i < 40; i++){ const k = dayKey(Date.now() + i*86400000); if(DEMO ? i < 8 : (k >= CONFIG.firstDay && k <= CONFIG.lastDay)) days.push(k); }
-  Promise.all(days.map(d => db.ref("preorder_slots/" + d).once("value").then(x => x.val() || {}))).then(counts => {
-    el.innerHTML = `<div style="font-size:16px;color:#2B1710;margin-bottom:12px;line-height:1.5">Close a day and customers can no longer choose it. Orders already placed stay. If an unpaid order is holding space, tap Recount.</div>` +
+  Promise.all(days.map(d => db.ref("holds/" + d).once("value").then(x => x.val() || {}))).then(counts => {
+    el.innerHTML = `<div style="font-size:16px;color:#2B1710;margin-bottom:12px;line-height:1.5">Close a day and customers can no longer choose it. Orders already placed stay. People paying now keep their places for 15 minutes. After that, the places open up again by themselves.</div>` +
     (days.length ? "" : `<div>The season in config.js has ended.</div>`) + days.map((d,i) => `
       <div style="background:#fff;border:1px solid #E6D6BE;border-radius:12px;padding:12px 16px;margin-bottom:8px;display:flex;align-items:center;gap:12px;flex-wrap:wrap">
         <div style="flex:1;min-width:190px"><div style="font-weight:700">${dte(sgTime(d,"12:00"))}${closedDays[d]?" (closed)":""}</div>
-        <div style="font-size:16px;color:#2B1710">${CONFIG.slots.map(h => { const t = sgTime(d,h); return tme(t) + ": " + (counts[i][t]||0) + "/" + PREORDER_PLATES_PER_SLOT + " tacos"; }).join(", ")}</div></div>
-        <button onclick="recountDay('${d}')" style="background:#FBEFD9;border:1px solid #E6D6BE;border-radius:8px;padding:10px 14px;font-size:15px;font-weight:600">Recount</button>
+        <div style="font-size:16px;color:#2B1710">${CONFIG.slots.map(h => { const t = sgTime(d,h); const c = countSlot(counts[i][t]); return tme(t) + ": " + c.sum + "/" + PREORDER_PLATES_PER_SLOT + " tacos" + (c.paying ? " (" + c.paying + " paying now)" : ""); }).join(", ")}</div></div>
         <button onclick="toggleDay('${d}')" style="background:${closedDays[d]?"#1F6B35":"#B3261E"};color:#fff;border-radius:8px;padding:10px 14px;font-size:15px;font-weight:600">${closedDays[d]?"Open day":"Close day"}</button>
       </div>`).join("");
   });
 }
 function toggleDay(d){ db.ref("settings/closed_days/" + d).set(closedDays[d] ? null : true).then(renderDaysAdmin); }
-// Sets each slot to the tacos in real orders. A customer who is paying at this moment is not counted.
-function recountDay(d){
-  Promise.all(CONFIG.slots.map(h => { const t = sgTime(d,h);
-    const n = orders.filter(o => o && o.collectAt===t && o.status!=="cancelled").reduce((s,o) => s + platesIn(o.items), 0);
-    return db.ref("preorder_slots/" + d + "/" + t).set(Math.min(n, PREORDER_PLATES_PER_SLOT)); })).then(() => { toast("Recounted"); renderDaysAdmin(); });
-}
 function renderAdminMenu(){
 
   document.getElementById("admin-menu-mgmt").innerHTML = `<p style="font-size:16px;line-height:1.5;margin-bottom:12px">Off hides an item on every day. If it has only run out for one day, use <strong>Sold out</strong> on the Kitchen page.</p>` + menu.map(cat=>`
@@ -2660,7 +2729,7 @@ function printAllOrders(){
   const active = orders.filter(o=>o && !["collected","cancelled"].includes(o.status) && o.collectAt && dayKey(o.collectAt)===kitchenDay && o.paymentFlag!=="UNVERIFIED");
   const unprinted = active.filter(o=>!o.bulkPrinted);
   if(!unprinted.length){ toast("No new checked orders to print for this day.","#6B5348"); return; }
-  // Sort by queue number so tickets print in order #001, #002, #003...
+  // Sort by queue number so tickets print in order #100, #101, #102...
   unprinted.sort((a,b)=>a.queueNo - b.queueNo);
   toast("Printing " + unprinted.length + " new tickets...", "#2B1710");
   // Combine all unprinted tickets into one print job
@@ -2731,6 +2800,7 @@ function runHealthCheck(){
     : healthRow("Printer", "warn", "no print sent since this page opened, use Test Print to check"));
   el.innerHTML = rows.join("");
 }
+db.ref(".info/serverTimeOffset").on("value", x => { _clockOff = Number(x.val()) || 0; });
 db.ref(".info/connected").on("value", snap => { _fbConnected = snap.val() === true; runHealthCheck(); });
 setInterval(runHealthCheck, 60000);
 
@@ -2864,10 +2934,25 @@ firebase.auth().onAuthStateChanged(()=>{
 // The phone number goes to "contacts", which only staff can read. It is never part of the order.
 function saveOrderToFB(order, phone){
   const ref = ordersRef.child(order.id), data = {["orders/" + order.id]: order};
+  if(order.queueNo) data["queue_used/" + order.queueNo] = order.id;   // the database refuses a number that is already taken
   if(phone) data["contacts/" + order.id] = {phone, collectAt: order.collectAt};
   const slow = new Promise((_, no) => setTimeout(() => no(new Error("slow")), QUEUE_TIMEOUT_MS));
-  return Promise.race([db.ref().update(data), slow]).catch(err =>
+  const full = order.holdId ? {...data, [holdPath(order.collectAt, order.holdId) + "/ok"]: true} : data;
+  // The order matters most: if only the booking is refused, send the order without it (a staff device adds it later)
+  return Promise.race([db.ref().update(full), slow]).catch(err => { if(full === data || err.message === "slow") throw err; return Promise.race([db.ref().update(data), slow]); }).catch(err =>
     Promise.race([ref.once("value"), slow]).then(x => { if(!(x.val() && x.val().createdAt === order.createdAt)) throw err; }));
+}
+
+// If the number was taken in the meantime, get a new one and send again.
+async function sendOrder(o, phone){
+  for(let i = 0; ; i++){
+    try{ return await saveOrderToFB(o, phone); }
+    catch(e){
+      if(i >= 2 || !o.queueNo || !/permission.denied/i.test(e.code + " " + e.message)) throw e;
+      o.queueNo = await nextQ();
+      if(pendingOrder) pendingOrder.queueNo = o.queueNo;
+    }
+  }
 }
 
 // Update order status in Firebase
@@ -3056,6 +3141,7 @@ function startOrdersListener(){
   _ordersQuery.on("value", snap=>{
     const data = snap.val();
     orders = data ? Object.values(data).map(cleanOrder).filter(Boolean) : [];
+    syncHolds();
 
     // Detect new orders
     if(!isFirstLoad){
@@ -3270,7 +3356,7 @@ setTimeout(()=>{ snapshotToday(); finalizePreviousDayIfNeeded(); updateSyncBadge
     <label class="tick"><input type="checkbox" id="pg-check-scanned"><span>I scanned the QR in my bank app</span></label>
     <label class="tick"><input type="checkbox" id="pg-check-confirmed"><span>My bank app says the payment was successful</span></label>
     <button id="pg-confirm-btn" class="btn wide" style="margin-top:18px" onclick="submitConfirmedPayment()" disabled>Send my order</button>
-    <button onclick="dismissPayConfirm()" class="btn quiet wide">I have not paid yet</button>
+    <button onclick="notPaidYet()" class="btn quiet wide">I have not paid yet</button>
   </div>
 </div>
 

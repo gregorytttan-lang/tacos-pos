@@ -12,11 +12,19 @@
     "stall_status": { ".read": true },
     "stats":        { ".read": true },
 
-    // Order numbers, one counter per collection day. Can only go up by 1.
+    // Queue numbers: one running number for everybody. Can only go up by 1, never restarts. Starts at 100.
     "queue": {
-      "$day": {
+      "all": {
         ".read": true,
-        ".write": "$day.matches(/^20[0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/) && newData.isNumber() && ((!data.exists() && newData.val() === 1) || (data.exists() && newData.val() === data.val() + 1))"
+        ".write": "newData.isNumber() && ((!data.exists() && newData.val() === 100) || (data.exists() && newData.val() === data.val() + 1))"
+      }
+    },
+    // Each number belongs to one order for ever. An order whose number is taken is refused.
+    // ONLY staff can read this.
+    "queue_used": {
+      "$n": {
+        ".write": "!data.exists() && newData.isString() && !root.child('orders').child(newData.val()).exists()",
+        ".validate": "newData.isString() && '' + newData.parent().parent().child('orders').child(newData.val()).child('queueNo').val() === $n && newData.parent().parent().child('orders').child(newData.val()).child('queueNo').val() <= root.child('queue').child('all').val()"
       }
     },
 
@@ -29,7 +37,7 @@
       ".indexOn": ["createdAt", "collectAt"],
       "$id": {
         ".read": true,
-        ".write": "!data.exists() && newData.exists() && $id.matches(/^ORD-[A-Z0-9]{12}$/) && newData.child('id').val() === $id && newData.child('status').val() === 'paid' && newData.child('paymentMethod').val() === 'paynow' && newData.child('paymentFlag').val() === 'UNVERIFIED' && !newData.child('verifiedAt').exists() && !newData.child('walkin').exists() && newData.child('total').isNumber() && newData.child('total').val() > 0 && newData.child('createdAt').isNumber() && newData.child('createdAt').val() <= now + 300000 && newData.child('payRef').isString() && newData.child('queueNo').isNumber() && newData.child('items').hasChildren() && newData.child('collectAt').isNumber() && newData.child('collectAt').val() < now + 777600000 && ((newData.child('collectAt').val() % 86400000 === 28800000 && newData.child('collectAt').val() > now + 6300000) || (newData.child('collectAt').val() % 86400000 === 34200000 && newData.child('collectAt').val() > now + 11700000))",
+        ".write": "!data.exists() && newData.exists() && $id.matches(/^ORD-[A-Z0-9]{12}$/) && newData.child('id').val() === $id && newData.child('status').val() === 'paid' && newData.child('paymentMethod').val() === 'paynow' && newData.child('paymentFlag').val() === 'UNVERIFIED' && !newData.child('verifiedAt').exists() && !newData.child('walkin').exists() && newData.child('total').isNumber() && newData.child('total').val() > 0 && newData.child('createdAt').isNumber() && newData.child('createdAt').val() <= now + 300000 && newData.child('payRef').isString() && newData.child('queueNo').isNumber() && newData.parent().parent().child('queue_used').child('' + newData.child('queueNo').val()).val() === $id && newData.child('items').hasChildren() && newData.child('collectAt').isNumber() && newData.child('collectAt').val() < now + 777600000 && ((newData.child('collectAt').val() % 86400000 === 28800000 && newData.child('collectAt').val() > now + 6300000) || (newData.child('collectAt').val() % 86400000 === 34200000 && newData.child('collectAt').val() > now + 11700000))",
         // Phone numbers must never be stored in an order: see "contacts".
         "contactPhone": { ".validate": false },
         "phone":        { ".validate": false },
@@ -59,14 +67,30 @@
       }
     },
 
-    // Tacos booked per slot. The 100 must match tacosPerSlot in config.js.
-    "preorder_slots": {
+    // Taco places. Each booking is one record with a random name. It counts for 15 minutes,
+    // then lapses, unless the order was really sent ("ok"). Nobody can change or free
+    // somebody else's booking: that needs the secret order ID kept in "hold_orders".
+    "holds": {
       "$day": {
         ".read": true,
         "$slot": {
-          ".write": "$day.length === 10 && $slot.matches(/^[0-9]{13}$/)",
-          ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 100"
+          "$id": {
+            ".write": "$day.matches(/^20[0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/) && $slot.matches(/^[0-9]{13}$/) && $id.matches(/^H-[A-Z0-9]{12}$/) && newData.exists() && ((!data.exists() && !root.child('hold_orders').child($id).exists() && !newData.child('ok').exists() && !newData.child('out').exists()) || (data.exists() && !data.child('out').exists() && !data.child('ok').exists()))",
+            ".validate": "newData.hasChildren(['n', 't']) && newData.parent().parent().parent().parent().child('hold_orders').child($id).exists()",
+            "n":   { ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 100 && newData.val() % 1 === 0 && (!data.exists() || newData.val() === data.val())" },
+            "t":   { ".validate": "newData.val() === now || newData.val() === data.val()" },
+            "ok":  { ".validate": "newData.val() === true && newData.parent().parent().parent().parent().parent().child('orders').child(newData.parent().parent().parent().parent().parent().child('hold_orders').child($id).val()).exists()" },
+            "out": { ".validate": "!newData.parent().child('ok').exists() && newData.val() === root.child('hold_orders').child($id).val()" },
+            "$other": { ".validate": false }
+          }
         }
+      }
+    },
+    // Which order a booking belongs to. ONLY staff can read this.
+    "hold_orders": {
+      "$id": {
+        ".write": "!data.exists() && newData.isString()",
+        ".validate": "$id.matches(/^H-[A-Z0-9]{12}$/) && newData.isString() && newData.val().matches(/^ORD-[A-Z0-9]{12}$/)"
       }
     },
 
