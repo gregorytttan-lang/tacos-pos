@@ -129,6 +129,14 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible,te
 .paybar p{font-size:16px;line-height:1.35;margin:0 0 10px}
 .pay:has(.paybar){padding-bottom:0}
 .imp{color:var(--paprika)}
+.soldtag{display:inline-block;background:var(--char);color:var(--wrap);font-weight:700;font-size:16px;padding:12px 16px;border-radius:8px}
+.dish.sold svg,.dish.sold img{filter:grayscale(1);opacity:.55}
+.lrow .bad{color:var(--paprika);font-weight:700}
+.so-sec{background:#fff;border:2px solid var(--char);border-radius:12px;margin:14px 0;overflow:hidden}
+.so-sec h3{font:800 24px/1.1 Bricolage,sans-serif;padding:12px 16px;background:#FBEFD9;display:flex;justify-content:space-between;align-items:center;gap:10px}
+.so-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 16px;border-top:1px solid var(--line);font-size:18px;font-weight:700}
+.so-row small{display:block;font-size:15px;font-weight:400}
+.so-row .btn{min-width:124px;padding:12px 10px}
 .gate{height:8px;background:var(--line);border-radius:4px;overflow:hidden;margin:0 0 10px}
 #pay-gate-bar{height:100%;width:0;background:var(--char);transition:width .9s linear}
 .sum{border-top:3px solid var(--char);margin-top:24px;padding-top:12px}
@@ -232,6 +240,7 @@ a.btn{display:flex;align-items:center;justify-content:center;text-decoration:non
   <div class="krow" style="align-items:center">
     <input id="k-find" class="finput" type="search" inputmode="numeric" style="flex:1;min-width:200px;max-width:340px" placeholder="Find queue or phone number" aria-label="Find queue or phone number" oninput="renderKitchen()">
     <button onclick="printAllOrders()" class="btn line">Print order sheets</button>
+    <button onclick="openSoldOut()" class="btn">Sold out<span id="so-count"></span></button>
     <button id="speech-btn" onclick="toggleSpeech()" class="btn line">Voice is on</button>
     <button onclick="testVoiceNow()" class="btn quiet">Test voice</button>
   </div>
@@ -362,6 +371,16 @@ a.btn{display:flex;align-items:center;justify-content:center;text-decoration:non
   <div id="recovery-list-content"></div></div>
 </div>
 
+<!-- Sold out (staff) -->
+<div id="sold-modal" class="hidden overlay" style="background:#FFF8EC;display:none">
+  <div style="max-width:720px;margin:0 auto;padding:16px 16px 60px">
+    <div class="sheet-top"><h2 style="font:800 36px/1 Bricolage,sans-serif;letter-spacing:-.03em;margin:0">Sold out</h2><button class="btn line" onclick="closeModal('sold-modal')">Done</button></div>
+    <p style="font-size:17px;line-height:1.4;margin:0 0 12px">Choose the day, then tap an item to stop selling it. Other days are not affected.</p>
+    <div id="sold-days" class="krow"></div>
+    <div id="sold-list"></div>
+  </div>
+</div>
+
 <!-- Queue Modal -->
 <div id="queue-modal" class="hidden overlay"  style="background:#FFF8EC">
   <div id="q-top" class="q-top"><div class="q-in">
@@ -400,7 +419,7 @@ a.btn{display:flex;align-items:center;justify-content:center;text-decoration:non
 
 <script>
 // ── CONSTANTS ──────────────────────────────────────────────────────────────────
-const APP_VERSION = "2026-12-24-v3"; // bump on every deploy: lets devices auto-refresh to the latest version
+const APP_VERSION = "2026-12-27-v1"; // bump on every deploy: lets devices auto-refresh to the latest version
 const PAYNOW_UEN = CONFIG.paynowUEN;
 const STALL_KEY_PREFIX = "taco";              // localStorage namespace
 const RECOVERY_HOURS = 4;                    // orders leave the phone this long after collection time
@@ -669,7 +688,7 @@ function renderMenu(){
   list.innerHTML = (cat.note?`<p class="note">${cat.note}</p>`:"") + cat.items.map(item=>{
     const pic = item.img ? `<img class="dish-img" src="${item.img}" alt="" loading="lazy" onerror="this.remove()">` : FACES[item.id] || "";
     const big = pic || item.desc;
-    return `<article class="dish${big?"":" short"}">${pic}<div class="dish-body">
+    return `<article class="dish${big?"":" short"}${isSold(item.id)?" sold":""}">${pic}<div class="dish-body">
       <h2 class="dish-top">${item.name}<span>${fmtS(item.price)}</span></h2>
       ${item.isNew?'<span class="tag">New</span>':""}
       ${item.desc?`<p class="dish-desc">${item.desc}</p>`:""}
@@ -680,6 +699,7 @@ function renderMenu(){
 // "Add" until the first one is in the basket, then minus / quantity / plus
 function stepHtml(item, after){
   const inCart = cart.filter(x=>x.id===item.id), qty = inCart.reduce((s,x)=>s+x.qty,0), last = inCart[inCart.length-1], then = after || "";
+  if(isSold(item.id)) return `<span class="soldtag">${soldText()}</span>` + (last ? ` <button class="btn quiet" onclick="removeFromCart('${last.cartKey}');${then}" aria-label="Remove ${item.name}">Remove</button>` : "");
   return !qty ? `<button class="btn" onclick="handleAdd('${item.id}');${then}" aria-label="Add ${item.name}">Add</button>`
     : `<span class="step"><button onclick="removeFromCart('${last.cartKey}');${then}" aria-label="One less ${item.name}">−</button><b>${qty}</b><button onclick="${item.modifiers&&item.modifiers.length?`handleAdd('${item.id}')`:`bumpQty('${last.cartKey}')`};${then}" aria-label="One more ${item.name}">+</button></span>`;
 }
@@ -747,6 +767,7 @@ function getItem(id){ for(const c of menu) for(const i of c.items) if(i.id===id)
 function handleAdd(id){
   const item = getItem(id);
   if(!item || item.avail===false) return;
+  if(isSold(id)){ toast(item.name + ": " + soldText().replace("Sold", "sold"), "#B3261E"); return; }
   if(item.modifiers && item.modifiers.length){ modItem = item; modChoices = {}; openModModal(item); }
   else addToCart(item, {});
 }
@@ -779,7 +800,7 @@ function addToCart(item, choices){
 // popup on every "+" tap, which looks like the button is broken.
 function bumpQty(cartKey){
   const line = cart.find(x=>x.cartKey===cartKey);
-  if(!line){ return; }
+  if(!line || isSold(line.id)){ return; }
   line.qty++;
   renderMenu();
 }
@@ -884,6 +905,13 @@ function platesIn(items){ return (items||[]).filter(i => i && isMain(i.id)).redu
 
 // "2027-02-06" + "16:00" as a time in Singapore, whatever the phone's own time zone is.
 function sgTime(day, hhmm){ return Date.parse(day + "T" + hhmm + ":00+08:00"); }
+let soldOut = {};         // {"2027-02-09": {t3: true}}: set by staff in Kitchen, Sold out
+// The day the customer has picked, or null if they have not picked one yet
+function pickedDay(){ const v = document.getElementById("collect-at").value; return !v ? null : v === "walkin" ? dayKey(Date.now()) : dayKey(Number(v)); }
+function soldOn(id, day){ return !!(soldOut[day] && soldOut[day][id]); }
+// No day picked yet: only call it sold out if it is sold out on every day we take orders for
+function isSold(id){ const d = pickedDay(); if(d) return soldOn(id, d); const all = openDays().filter(k => CONFIG.slots.some(h => slotOpen(sgTime(k, h)))); return all.length > 0 && all.every(k => soldOn(id, k)); }
+function soldText(){ const d = pickedDay(); return d ? "Sold out for " + dte(sgTime(d, "12:00")) : "Sold out"; }
 let closedDays = {};     // {"2027-02-09": true}: set by staff in Admin → Days
 let _slotCounts = {};    // tacos booked: {day: {slotTime: n}}
 function slotOpen(t){ return Date.now() < sgTime(dayKey(t), CONFIG.cutoff) && !closedDays[dayKey(t)]; }
@@ -1229,7 +1257,7 @@ function clearCartAndClose(){
 function renderCartModal(){
   document.getElementById("cart-items").innerHTML = cart.map(item=>{
     const unit = item.price + Object.values(item.choices||{}).reduce((s,c)=>s+choicePrice(c),0), ad = getAddonNames(item);
-    return `<div class="lrow"><div><strong>${item.name}</strong>${ad.length?`<small>${ad.join(", ")}</small>`:""}<small>${fmtS(unit)} each</small></div>
+    return `<div class="lrow"><div><strong>${item.name}</strong>${ad.length?`<small>${ad.join(", ")}</small>`:""}<small>${fmtS(unit)} each</small>${isSold(item.id)?`<small class="bad">${soldText()}</small>`:""}</div>
       <span class="step"><button onclick="removeFromCart('${item.cartKey}');renderCartModal();updateCartFab()" aria-label="One less ${item.name}">−</button><b>${item.qty}</b><button onclick="bumpQty('${item.cartKey}');renderCartModal()" aria-label="One more ${item.name}">+</button></span>
       <strong style="min-width:62px;text-align:right">${fmtS(unit*item.qty)}</strong></div>`;
   }).join("") || `<p style="padding:20px 0;font-size:17px">Your basket is empty.</p>`;
@@ -1245,17 +1273,47 @@ function fieldErr(id, msg){
 function pickCollect(v){
   ["collect-top","collect-at"].forEach(id => { document.getElementById(id).value = v; });
   fieldErr("collect-at", "");
+  refreshSold();
+}
+// Something sold out, or another day was picked: redraw what the customer is looking at
+function refreshSold(){
+  renderMenu();
+  if(!document.getElementById("cart-modal").classList.contains("hidden")) renderCartModal();
+  if(!document.getElementById("sides-modal").classList.contains("hidden")) renderSides();
+  if(!document.getElementById("sold-modal").classList.contains("hidden")) renderSoldOut();
+  soldCount();
+}
+// ── SOLD OUT SCREEN (staff) ──
+let soDay = null;
+function openSoldOut(){ soDay = dayKey(Date.now()); renderSoldOut(); openModal("sold-modal", "block"); }
+function soldCount(){ const n = Object.keys(soldOut[dayKey(Date.now())] || {}).length; document.getElementById("so-count").textContent = n ? " today (" + n + ")" : ""; }
+function renderSoldOut(){
+  const days = []; for(let i = 0; i <= CONFIG.daysAhead; i++) days.push(dayKey(Date.now() + i * 86400000));
+  if(!days.includes(soDay)) soDay = days[0];
+  document.getElementById("sold-days").innerHTML = days.map((d,i) => { const n = Object.keys(soldOut[d] || {}).length;
+    return `<button class="chip${d === soDay ? " on" : ""}" onclick="soDay='${d}';renderSoldOut()">${i ? dte(sgTime(d,"12:00")) : "Today"}${n ? " (" + n + ")" : ""}</button>`; }).join("");
+  const n = {}; orders.forEach(o => { if(o && o.collectAt && kState(o) && dayKey(o.collectAt) === soDay) (o.items||[]).forEach(i => { if(i) n[i.id] = (n[i.id]||0) + (i.qty||0); }); });
+  document.getElementById("sold-list").innerHTML = menu.map(c => { const all = c.items.every(i => soldOn(i.id, soDay));
+    return `<section class="so-sec"><h3>${c.name}<button class="btn line" onclick="setSold('${c.id}',${!all})">${all ? "Sell all again" : "All sold out"}</button></h3>` + c.items.map(i => { const x = soldOn(i.id, soDay);
+      return `<div class="so-row"><div>${i.name}<small>${n[i.id] ? n[i.id] + " already ordered" : "None ordered yet"}${i.avail === false ? ". Off on every day (Admin, Menu)" : ""}</small></div><button class="btn${x ? "" : " go"}" aria-pressed="${x}" aria-label="${i.name}: ${x ? "sold out, tap to sell again" : "selling, tap to mark sold out"}" onclick="setSold('${i.id}',${!x})">${x ? "Sold out" : "Selling"}</button></div>`; }).join("") + `</section>`; }).join("");
+}
+function setSold(id, on){
+  const cat = menu.find(c => c.id === id), ids = cat ? cat.items.map(i => i.id) : [id], up = {}, today = dayKey(Date.now()), day = soDay;
+  ids.forEach(i => { up[day + "/" + i] = on ? true : null; });
+  Object.keys(soldOut).forEach(d => { if(d < today) up[d] = null; });   // tidy up past days
+  db.ref("settings/sold_out").update(up).then(() => toast((cat ? cat.name : getItem(id).name) + (on ? " sold out" : " on sale") + " for " + dte(sgTime(day, "12:00")), on ? "#B3261E" : "#1F6B35"))
+    .catch(() => toast("Not saved. Check the internet and try again.", "#B3261E"));
 }
 // ── FINGER FOOD AT CHECKOUT ──
 // Shown once per order, only if the basket has no finger food yet. Not for walk-ins.
 let _sidesAsked = false;
 function sidesCat(){ return menu.find(c => c.id === "c3") || {items:[]}; }
 function wantSides(){
-  const ids = sidesCat().items.filter(i => i.avail !== false).map(i => i.id);
+  const ids = sidesCat().items.filter(i => i.avail !== false && !isSold(i.id)).map(i => i.id);
   return !_sidesAsked && ids.length > 0 && !cart.some(x => ids.includes(x.id)) && document.getElementById("collect-at").value !== "walkin";
 }
 function renderSides(){
-  document.getElementById("sides-list").innerHTML = sidesCat().items.filter(i => i.avail !== false).map(i =>
+  document.getElementById("sides-list").innerHTML = sidesCat().items.filter(i => i.avail !== false && !isSold(i.id)).map(i =>
     `<div class="lrow"><div><strong>${i.name}</strong><small>${fmtS(i.price)}</small></div>${stepHtml(i, "renderSides()")}</div>`).join("");
   document.getElementById("sides-total").textContent = fmtS(cartTotal());
   document.getElementById("sides-go").textContent = cart.some(x => sidesCat().items.some(i => i.id === x.id)) ? "Go to payment" : "No thanks, go to payment";
@@ -1271,6 +1329,8 @@ function buildPendingOrder(){
   const need = (id, msg) => { fieldErr(id, msg); document.getElementById(id).scrollIntoView({block:"center"}); document.getElementById(id).focus({preventScroll:true}); return false; };
   const slot = val("collect-at"), walkin = slot === "walkin" && isStaff();
   if(!slot) return need("collect-at", "Please choose a collection time");
+  const gone = [...new Set(cart.filter(i => isSold(i.id)).map(i => i.name))];
+  if(gone.length){ renderCartModal(); return need("collect-at", gone.join(", ") + (gone.length > 1 ? " are" : " is") + " sold out for " + dte(sgTime(pickedDay(), "12:00")) + ". Please remove " + (gone.length > 1 ? "them" : "it") + " or choose another day."); }
   const contactPhone = val("cust-phone").replace(/[\s-]/g, "").replace(/^\+?65(?=\d{8}$)/, "");
   if(!/^[3689]\d{7}$/.test(contactPhone) && !(walkin && !contactPhone)) return need("cust-phone", "Please enter an 8-digit mobile number");
   if(pendingOrder) releaseSlot(pendingOrder);   // drop any earlier booking before re-trying
@@ -1769,7 +1829,7 @@ function recountDay(d){
 }
 function renderAdminMenu(){
 
-  document.getElementById("admin-menu-mgmt").innerHTML = menu.map(cat=>`
+  document.getElementById("admin-menu-mgmt").innerHTML = `<p style="font-size:16px;line-height:1.5;margin-bottom:12px">Off hides an item on every day. If it has only run out for one day, use <strong>Sold out</strong> on the Kitchen page.</p>` + menu.map(cat=>`
     <div style="background:#fff;border:1px solid #E6D6BE;border-radius:12px;margin-bottom:14px;overflow:hidden">
       <div style="background:#FBEFD9;padding:12px 16px;display:flex;align-items:center;justify-content:space-between">
         <div style="font-family:Bricolage,sans-serif;font-size:16px;font-weight:700">${cat.emoji} ${cat.name}</div>
@@ -2738,7 +2798,9 @@ db.ref("prices").on("value", snap=>{
 db.ref("settings").on("value", snap=>{
   const data = snap.val() || {};
   closedDays = data.closed_days || {};
+  soldOut = data.sold_out || {};
   renderCollectSlots(false);
+  refreshSold();
   if(data.app_version) maybeReloadForVersion(String(data.app_version));
   renderMenu();
 });
