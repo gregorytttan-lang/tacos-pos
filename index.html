@@ -17,7 +17,8 @@
 <meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
 <meta property="og:url" content="https://gregorytttan-lang.github.io/tacos-pos/">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="icon" href="icon.png" type="image/png">
+<link rel="apple-touch-icon" href="icon-home.png">
 <script src="config.js"></script>
 <script src="vendor/firebase-app-compat.js"></script>
 <script src="vendor/firebase-database-compat.js"></script>
@@ -52,13 +53,13 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible,te
 /* order page */
 #view-menu{min-height:100vh}
 .page{max-width:760px;margin:0 auto}
-.ord-head{background:var(--cheese);position:relative;overflow:hidden}
-.ord-head .page{padding:18px 20px 0;height:464px;position:relative}
+.ord-head{background:var(--cheese);position:relative;overflow:hidden}.ord-brand{display:flex;align-items:center;gap:14px}.ord-brand img{width:132px;height:auto;flex-shrink:0;margin-left:-6px}.ord-brand .ord-shop{font-size:16px;line-height:1.4}
+.ord-head .page{padding:12px 20px 0;height:574px;position:relative}
 .ord-shop{font-weight:700;font-size:15px}.ord-shop span{font-weight:600}
 .ord-name{font:800 clamp(46px,15.2vw,76px)/.9 Bricolage,sans-serif;letter-spacing:-.045em;margin-top:14px}
 .ord-lead{font-weight:600;font-size:17px;line-height:1.35;margin-top:12px;max-width:330px;position:relative;z-index:1}
 .ord-head .taco{position:absolute;left:0;bottom:0;width:100%;height:252px;object-fit:cover;-webkit-mask-image:linear-gradient(transparent,#000 16%);mask-image:linear-gradient(transparent,#000 16%)}
-@media(min-width:760px){.ord-name{font-size:68px}.ord-head .page{height:342px;position:static}.ord-head .taco{left:calc(50% + 62px);top:0;width:calc(50% - 62px);height:100%;-webkit-mask:none;mask:none}}
+@media(min-width:760px){.ord-name{font-size:68px}.ord-head .page{height:432px;position:static}.ord-head .taco{left:calc(50% + 62px);top:0;width:calc(50% - 62px);height:100%;-webkit-mask:none;mask:none}}
 .ord-info{background:var(--char);color:var(--wrap)}
 .ord-info .page{padding:16px 20px 18px}
 .ord-info label{display:block;font:700 19px/1.2 Bricolage,sans-serif;color:var(--cheese);margin-bottom:8px}
@@ -223,7 +224,7 @@ a.btn{display:flex;align-items:center;justify-content:center;text-decoration:non
     </div>
   </div>
   <header class="ord-head"><div class="page">
-    <div class="ord-shop"><b id="hd-shop"></b> <span id="hd-line"></span></div>
+    <div class="ord-brand"><img src="logo.webp" width="540" height="556" alt="Cheesy French Tacos"><div class="ord-shop"><b id="hd-shop"></b><br><span id="hd-line"></span></div></div>
     <h1 class="ord-name">Buka puasa,<br>sorted.</h1>
     <p class="ord-lead">French tacos: grilled wraps with meat or fish, fries and melted cheese, all inside.</p>
     <img class="taco" src="taco.jpg" width="1200" height="800" alt="A chicken French taco cut in half, with fries, melted cheese and sauce inside">
@@ -429,7 +430,7 @@ a.btn{display:flex;align-items:center;justify-content:center;text-decoration:non
 
 <script>
 // ── CONSTANTS ──────────────────────────────────────────────────────────────────
-const APP_VERSION = "2026-12-27-v5"; // bump on every deploy: lets devices auto-refresh to the latest version
+const APP_VERSION = "2026-12-29-v1"; // bump on every deploy: lets devices auto-refresh to the latest version
 const PAYNOW_UEN = CONFIG.paynowUEN;
 const STALL_KEY_PREFIX = "taco";              // localStorage namespace
 const RECOVERY_HOURS = 4;                    // orders leave the phone this long after collection time
